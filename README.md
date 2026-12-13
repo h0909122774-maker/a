@@ -15,7 +15,7 @@
 | `ACMODEL` | 用**論文作者的預訓練模型**（外部 Python）解讀草圖，依模型的概念上色，並和規則版比對 |
 | `ACEXPORT` / `ACIMPORT` | 同上，分成匯出 / 讀回兩步，中間手動執行 Python |
 
-預訓練模型的安裝與使用見 [`bridge/README.md`](bridge/README.md)。
+預訓練模型的安裝與使用見 [`bridge/README.md`](bridge/README.md)。橋接程式也能直接讀寫 DXF，不開 AutoCAD 就能跑。
 
 ## 與論文的對應
 

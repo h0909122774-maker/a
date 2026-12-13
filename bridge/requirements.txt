@@ -5,3 +5,4 @@ networkx
 tensorboard
 matplotlib
 lz4
+ezdxf
