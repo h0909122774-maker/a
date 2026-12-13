@@ -10,6 +10,13 @@ Pipeline:
 
 Usage:
   python sketchconcept_bridge.py --repo PATH/TO/SketchConcept --epoch 180 in_sketch.json out_concepts.lsp
+  python sketchconcept_bridge.py --repo PATH/TO/SketchConcept drawing.dxf drawing_concepts.dxf
+
+  The input is either the JSON written by ACEXPORT, or a DXF file (no AutoCAD needed: the
+  primitives and constraints are read with bridge/dxf_sketch.py, same rules as ACEXPORT).
+  The output is the _concepts.lsp file ACIMPORT reads, or, if it ends in .dxf, a copy of the
+  input drawing with each concept instance drawn on its own coloured layer.
+  --dump-json PATH also writes the sketch the model sees (prims + constraints).
   (put model_180.pth in PATH/TO/SketchConcept/experiment_directory/sample_pretrain_exp/result/network_param/)
 
   --random-init  run with untrained weights (only to check that the pipeline works end to end)
@@ -160,7 +167,7 @@ def to_sketch(prims, ids, cons):
         t, g, eid = prims[i]["type"], prims[i]["g"], "e%d" % k
         if t == "Line":
             (x1, y1), (x2, y2) = P(g[0]), P(g[1])
-            L = math.hypot(x2 - x1, y2 - y1)
+            L = math.hypot(x2 - x1, y2 - y1) or 1e-9
             e = Line(eid, pntX=x1, pntY=y1, dirX=(x2 - x1) / L, dirY=(y2 - y1) / L, startParam=0.0, endParam=L)
         elif t == "Circle":
             x, y = P(g[0])
@@ -238,11 +245,23 @@ def main():
     ap.add_argument("--exp", default=None, help="experiment directory (default: <repo>/experiment_directory/sample_pretrain_exp)")
     ap.add_argument("--epoch", type=int, default=180)
     ap.add_argument("--random-init", action="store_true")
+    ap.add_argument("--dump-json", default=None, help="also write the input sketch (prims + constraints) as JSON")
     a = ap.parse_args()
 
     exp = a.exp or os.path.join(a.repo, "experiment_directory", "sample_pretrain_exp")
-    data = json.load(open(a.input, encoding="utf-8"))
+    is_dxf = a.input.lower().endswith(".dxf")
+    if is_dxf:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import dxf_sketch
+        data = dxf_sketch.read_dxf(a.input)
+    else:
+        data = json.load(open(a.input, encoding="utf-8"))
     prims, constraints = data["prims"], data["constraints"]
+    if a.dump_json:
+        with open(a.dump_json, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+    if not prims:
+        sys.exit("no LINE / ARC / CIRCLE / POLYLINE / POINT found in " + a.input)
 
     TH = setup_imports(a.repo)
     import torch
@@ -253,12 +272,19 @@ def main():
     sketches = [to_sketch(prims, ids, cons) for ids, cons in pieces]
     results = run_model(harness, specs, sketches) if sketches else []
 
-    with open(a.output, "w", encoding="utf-8") as f:
-        f.write(";; SketchConcept result: (prim-id instance-key library-id)\n")
-        for p, ((ids, _), assign) in enumerate(zip(pieces, results)):
-            for local, (inst, lib) in sorted(assign.items()):
-                f.write("(%d %d %d)\n" % (ids[local], p * 100 + inst, lib))
-    n = sum(len(r) for r in results)
+    rows = [(ids[local], p * 100 + inst, lib)
+            for p, ((ids, _), assign) in enumerate(zip(pieces, results))
+            for local, (inst, lib) in sorted(assign.items())]
+    if a.output.lower().endswith(".dxf"):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import dxf_sketch
+        dxf_sketch.write_concepts_dxf(a.input if is_dxf else None, a.output, prims, rows)
+    else:
+        with open(a.output, "w", encoding="utf-8") as f:
+            f.write(";; SketchConcept result: (prim-id instance-key library-id)\n")
+            for row in rows:
+                f.write("(%d %d %d)\n" % row)
+    n = len(rows)
     print("pieces: %d, primitives: %d, assigned to concepts: %d -> %s" % (len(pieces), len(prims), n, a.output))
 
 
